@@ -72,9 +72,3 @@ npm test -- --watch=false
 O fluxo do GitHub Actions valida pull requests e `main`. Tags `vX.Y.Z` geram um
 AAB assinado e enviam para o teste interno do Google Play. A configuração de
 credenciais, versionamento e publicação está em [docs/ci-cd.md](docs/ci-cd.md).
-
-## Site
-
-Política de privacidade e termos de uso do app unWired (com.rad.unwired), da Rad Apps.
-
-https://rodriguessdeyson.github.io/unwired/
