@@ -1,17 +1,55 @@
 name: App CI/CD
 
+# Economia de minutos (cada job é cobrado à parte e arredondado para cima), mesmo modelo do pettin-you:
+# - roda na main, nas tags v* e nos PRs; push novo na mesma branch cancela o anterior;
+# - na tag, se o mesmo commit já passou no CI da main, não valida de novo: só publica.
 on:
   push:
     branches: [main]
     tags: ['v*']
+    # Filtro de caminho não vale para tag: a tag sempre roda.
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
   contents: read
 
 jobs:
+  # Só na tag: o commit já passou no CI da main? Se passou, pula a validação.
+  # Se não achar (tag em commit fora da main, ou CI da main ainda rodando), valida aqui antes de publicar.
+  check:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      validated: ${{ steps.main.outputs.validated }}
+    steps:
+      - id: main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          COUNT=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci-cd.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success&per_page=1" \
+            -q '.workflow_runs | length')
+          if [ "$COUNT" -gt 0 ]; then
+            echo "O commit $GITHUB_SHA já passou no CI da main: vai direto para a Play."
+            echo "validated=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "O commit $GITHUB_SHA não tem CI verde na main: valida antes de publicar."
+            echo "validated=false" >> "$GITHUB_OUTPUT"
+          fi
+
   validate:
+    needs: check
+    # Sem tag o check é pulado; !cancelled() deixa este job rodar mesmo assim.
+    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref_type != 'tag' || (needs.check.result == 'success' && needs.check.outputs.validated != 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -50,8 +88,8 @@ jobs:
           ./gradlew --no-daemon assembleDebug bundleRelease --stacktrace
 
   publish-internal:
-    needs: validate
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [check, validate]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.check.result == 'success' && (needs.validate.result == 'success' || (needs.validate.result == 'skipped' && needs.check.outputs.validated == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: google-play-internal
